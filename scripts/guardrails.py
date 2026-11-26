@@ -361,7 +361,7 @@ def check_thread(text: str) -> list[dict]:
 
 
 def check_variant(variant: dict, product: str, content_type: str, names: list[str],
-                  cta: str | None = None, url: str | None = None) -> dict:
+                  cta: str | None = None, url: str | None = None, link_in_reply: bool = False) -> dict:
     """Contract v0.2.1 section 9: a release post ends with release.cta and then release.url
     (hashtags may sit before or after). The cta text is exempt from the command rules; the
     url text (and the registry URL inside the cta, copied verbatim) is exempt from the URL
@@ -375,7 +375,18 @@ def check_variant(variant: dict, product: str, content_type: str, names: list[st
     if length > limit:
         hits.append(_hit("length", f"weighted length {length} > {limit} (URLs count {TCO_LENGTH})"))
     own = text
-    if content_type == "release" and cta and url:
+    if content_type == "release" and cta and url and link_in_reply:
+        # trials #195 D5 (guardrails 1.7): the link goes in a self-reply, the post ends with release.cta only.
+        tail_re = re.compile(re.escape(cta.strip()) + r"((?:\s*#\w+)*\s*)$")
+        m = tail_re.search(text)
+        if not m:
+            hits.append(_hit("release_cta",
+                             "link_placement reply: text must end with release.cta verbatim (only hashtags may follow)"))
+        else:
+            own = text[:m.start()] + " " + m.group(1)
+        if url.strip() in text:
+            hits.append(_hit("url", "link_placement reply: release.url belongs in link_reply_text, not the post"))
+    elif content_type == "release" and cta and url:
         tail_re = re.compile(re.escape(cta.strip()) + r"\s+" + re.escape(url.strip()) + r"((?:\s*#\w+)*\s*)$")
         m = tail_re.search(text)
         if not m:
@@ -579,6 +590,17 @@ def check_package(pkg: dict, names: list[str], ids: dict[str, set[str]] | None =
         rurl = rel.get("url") if isinstance(rel, dict) else None
         if not rurl or not URL_RE.fullmatch(str(rurl).strip()):
             hits.append(_hit("release", "release post needs release.url (a full http(s) URL)"))
+        placement = rel.get("link_placement") if isinstance(rel, dict) else None
+        if placement not in (None, "body", "reply"):
+            hits.append(_hit("release", f"release.link_placement {placement!r} is not body or reply"))
+        if placement == "reply":
+            reply = str(pkg.get("link_reply_text") or "")
+            if not rurl or str(rurl).strip() not in reply:
+                hits.append(_hit("release", "link_placement reply needs link_reply_text containing release.url verbatim"))
+            elif weighted_length(reply) > DEFAULT_LIMIT:
+                hits.append(_hit("release", f"link_reply_text is longer than {DEFAULT_LIMIT}"))
+            elif [u for u in find_urls(reply) if u != str(rurl).strip()]:
+                hits.append(_hit("release", "link_reply_text may only carry release.url"))
     variants = pkg.get("variants") or []
     vids = [str(v.get("id")) for v in variants if isinstance(v, dict)]
     if sorted(vids) != ["A", "B", "C"]:
@@ -610,8 +632,9 @@ def evaluate(pkg: dict, names: list[str], ids: dict[str, set[str]] | None = None
     rel = pkg.get("release") if isinstance(pkg.get("release"), dict) else {}
     cta = str(rel.get("cta") or "") or None
     rurl = str(rel.get("url") or "") or None
+    in_reply = rel.get("link_placement") == "reply"
     item_hits = check_package(pkg, names, ids)
-    results = [check_variant(v, product, content_type, names, cta, rurl)
+    results = [check_variant(v, product, content_type, names, cta, rurl, in_reply)
                for v in pkg.get("variants") or [] if isinstance(v, dict)]
     if item_hits:
         for r in results:
