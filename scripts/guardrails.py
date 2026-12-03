@@ -72,7 +72,9 @@ TCO_LENGTH = 23
 HASHTAG_RANGE = {"x_reply": (0, 3)}
 DEFAULT_HASHTAG_RANGE = (0, 2)                  # contract v1.3: 0-1 is native, 2 is the hard cap
 HASHTAG_WARN_ABOVE = 1
-PRODUCT_NAMES = {"nyxid": ["NyxID"], "ornn": ["Ornn"]}
+# "company" (contract v0.8 §14.3, ChronoAI company-level items such as launch-event posts): the body must
+# name ChronoAI, it has no capability ids, and its image brand is chronoai.
+PRODUCT_NAMES = {"nyxid": ["NyxID"], "ornn": ["Ornn"], "company": ["ChronoAI"]}
 IMAGE_TITLE_MAX_WORDS = 6
 IMAGE_TITLE_MAX_CHARS = 48
 # ---- contract v0.8 section 14.3: image_concept ----------------------------------------
@@ -459,6 +461,8 @@ def derive_brand(pkg: dict) -> str | None:
     if isinstance(cal, dict) and cal.get("product") == "company":
         return "chronoai"
     product = str(pkg.get("product") or "")
+    if product == "company":
+        return "chronoai"
     return product if product in PRODUCT_NAMES else None
 
 
